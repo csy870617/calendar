@@ -14,6 +14,7 @@ export const state = {
     isMovingMode: false,
     currentEditingId: null,
     longPressTimer: null,
+    longPressReleasedAt: 0,
     touchStartX: 0,
     touchEndX: 0,
     unsubscribeSnapshot: null,

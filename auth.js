@@ -63,6 +63,8 @@ async function performLogin(name, hashedPw, saveOptions, rawPw) {
                     needsMigration = false;
                     break;
                 }
+                // 해시로 저장된 값은 위에서만 대조(해시 문자열 자체를 비밀번호로 인정하거나 재해시하지 않도록)
+                if (isHashedPassword(stored)) continue;
                 if (rawPw && stored === rawPw) {
                     // 평문 저장 + 사용자가 입력한 원문 일치(수동 로그인)
                     matchedDoc = d;
