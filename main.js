@@ -41,6 +41,12 @@ function hashString(str) {
     return (hash >>> 0).toString(36);
 }
 
+// 제목/날짜가 빠진 옛 데이터를 해당 날짜의 일정으로 보정(수정·이동이 정상 동작하도록)
+function fillEventDefaults(e, dateKey) {
+    const startDate = e.startDate || dateKey;
+    return { ...e, title: e.title ?? "", startDate, endDate: e.endDate || startDate };
+}
+
 function parseEventsArray(rawData, dateKey) {
     if (!rawData || typeof rawData !== 'string') return [];
     try {
@@ -48,17 +54,17 @@ function parseEventsArray(rawData, dateKey) {
             const parsed = JSON.parse(rawData);
             if (!Array.isArray(parsed)) return [];
             // 배열 내 항목에 id가 없으면 내용 기반 고정 id 부여(수정/삭제/이동 가능하도록)
-            return parsed.map((e) => {
-                if (e && e.id) return e;
-                const content = `${dateKey}|${e && e.title}|${e && e.startTime}|${e && e.endTime}|${e && e.desc}`;
-                return { ...e, id: `legacy-${hashString(content)}` };
+            return parsed.filter(e => e && typeof e === 'object').map((e) => {
+                if (e.id) return fillEventDefaults(e, dateKey);
+                const content = `${dateKey}|${e.title}|${e.startTime}|${e.endTime}|${e.desc}`;
+                return { ...fillEventDefaults(e, dateKey), id: `legacy-${hashString(content)}` };
             });
         }
         if (rawData.startsWith('{')) {
             const obj = JSON.parse(rawData);
             // 단일 객체 레거시 일정에 id가 없으면 고정 id 부여
             if (!obj.id) obj.id = `legacy-${dateKey}`;
-            return [obj];
+            return [fillEventDefaults(obj, dateKey)];
         }
     } catch (e) {
         console.error(`이벤트 데이터 파싱 실패 (${dateKey}):`, e);
@@ -87,6 +93,8 @@ function getEventsArrayFromMap(eventsMap, dateKey) {
 function closeAndReturnToCalendar() {
     const listModal = document.getElementById('list-modal');
     const eventModal = document.getElementById('event-modal');
+    // 저장/삭제 처리 중 사용자가 이미 창을 닫았다면 더 뒤로 가지 않음(앱 이탈 방지)
+    if (eventModal.style.display !== 'flex') return;
     if (listModal.style.display === 'flex') {
         eventModal.style.display = 'none';
         listModal.style.display = 'none';
@@ -166,19 +174,6 @@ async function moveEvent(eventData, newStartDateStr) {
     const eventId = eventData.id;
     if (!eventId) { alert("데이터 오류: ID가 없습니다."); return; }
 
-    const oldStart = parseDateStr(eventData.startDate);
-    const oldEnd = parseDateStr(eventData.endDate);
-    const newStart = parseDateStr(newStartDateStr);
-
-    const diffTime = oldEnd - oldStart;
-    const durationDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-    const newEnd = new Date(newStart);
-    newEnd.setDate(newEnd.getDate() + durationDays);
-
-    const newStartStr = formatDateKey(newStart);
-    const newEndStr = formatDateKey(newEnd);
-
     const churchRef = doc(db, "churches", state.churchInfo.id);
 
     try {
@@ -188,27 +183,27 @@ async function moveEvent(eventData, newStartDateStr) {
             if (!snap.exists()) throw new Error("문서를 찾을 수 없습니다.");
             const freshEvents = snap.data().events || {};
 
-            // 이동 대상 일정의 최신 내용을 서버 데이터에서 찾음(드래그 시작 시점 스냅샷이 아닌 최신본 사용)
+            // 이동 대상은 드래그 시작 시점의 날짜가 아니라 id로 최신 데이터 전체에서 찾음
+            // (그사이 다른 사용자가 날짜를 바꿨거나 삭제했어도 중복/부활이 생기지 않도록)
             let freshEventObj = null;
-            let searchDate = new Date(oldStart);
-            while (searchDate <= oldEnd && !freshEventObj) {
-                const key = formatDateKey(searchDate);
-                freshEventObj = getEventsArrayFromMap(freshEvents, key).find(e => e.id === eventId) || null;
-                searchDate.setDate(searchDate.getDate() + 1);
-            }
-            if (!freshEventObj) freshEventObj = eventData;
-
-            const updatedEvent = { ...freshEventObj, startDate: newStartStr, endDate: newEndStr };
-
-            let tempUpdates = {};
-
-            let tempDate = new Date(oldStart);
-            while (tempDate <= oldEnd) {
-                const key = formatDateKey(tempDate);
+            const tempUpdates = {};
+            Object.keys(freshEvents).forEach(key => {
                 const arr = getEventsArrayFromMap(freshEvents, key);
-                tempUpdates[key] = arr.filter(e => e.id !== eventId);
-                tempDate.setDate(tempDate.getDate() + 1);
-            }
+                const found = arr.find(e => e.id === eventId);
+                if (found) {
+                    freshEventObj = freshEventObj || found;
+                    tempUpdates[key] = arr.filter(e => e.id !== eventId);
+                }
+            });
+            if (!freshEventObj) throw new Error("이미 삭제된 일정입니다.");
+
+            const diffTime = parseDateStr(freshEventObj.endDate) - parseDateStr(freshEventObj.startDate);
+            const durationDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+            const newStart = parseDateStr(newStartDateStr);
+            const newEnd = new Date(newStart);
+            newEnd.setDate(newEnd.getDate() + durationDays);
+
+            const updatedEvent = { ...freshEventObj, startDate: formatDateKey(newStart), endDate: formatDateKey(newEnd) };
 
             let loopDate = new Date(newStart);
             while (loopDate <= newEnd) {
@@ -229,7 +224,11 @@ async function moveEvent(eventData, newStartDateStr) {
     }
 }
 
+// 저장/삭제 버튼 연타로 같은 요청이 겹쳐 실행되는 것을 방지
+let isScheduleSubmitting = false;
+
 async function saveSchedule() {
+    if (isScheduleSubmitting) return;
     const titleVal = document.getElementById('input-title').value.trim();
     const startDateVal = document.getElementById('start-date').value;
     const endDateVal = document.getElementById('end-date').value;
@@ -276,6 +275,7 @@ async function saveSchedule() {
     const editingId = state.currentEditingId;
     const churchRef = doc(db, "churches", state.churchInfo.id);
 
+    isScheduleSubmitting = true;
     try {
         // 서버 최신 데이터를 다시 읽어 그 위에서 계산 → 동시 편집으로 인한 데이터 유실 방지
         await runTransaction(db, async (tx) => {
@@ -313,10 +313,13 @@ async function saveSchedule() {
         closeAndReturnToCalendar();
     } catch(e) {
         alert("저장 실패: " + e.message);
+    } finally {
+        isScheduleSubmitting = false;
     }
 }
 
 async function deleteSchedule() {
+    if (isScheduleSubmitting) return;
     if (!state.isAdmin) { alert("일정을 삭제할 권한이 없습니다."); return; }
     if(!confirm("이 일정을 삭제하시겠습니까?")) return;
     if (!state.currentEditingId) return;
@@ -324,6 +327,7 @@ async function deleteSchedule() {
     const editingId = state.currentEditingId;
     const churchRef = doc(db, "churches", state.churchInfo.id);
 
+    isScheduleSubmitting = true;
     try {
         // 서버 최신 데이터를 다시 읽어 그 위에서 계산 → 동시 편집으로 인한 데이터 유실 방지
         await runTransaction(db, async (tx) => {
@@ -347,6 +351,8 @@ async function deleteSchedule() {
         closeAndReturnToCalendar();
     } catch(e) {
         alert("삭제 실패: " + e.message);
+    } finally {
+        isScheduleSubmitting = false;
     }
 }
 
@@ -486,6 +492,9 @@ function createDayCell(grid, year, month, day, isOtherMonth) {
     dayEl.onclick = (e) => {
         removeExpandedBadge();
 
+        // 길게 눌러 이동 모드에 들어간 직후 손을 뗄 때 발생하는 클릭은 무시
+        if (Date.now() - state.longPressReleasedAt < 250) return;
+
         if (state.isMovingMode && state.movingEventData) {
             moveEvent(state.movingEventData, dateKey);
             exitMoveMode();
@@ -589,8 +598,9 @@ function createDayCell(grid, year, month, day, isOtherMonth) {
                     eventBadge.classList.add('dragging');
                 };
                 eventBadge.ondragend = () => { eventBadge.classList.remove('dragging'); };
+                let longPressed = false;
                 eventBadge.addEventListener('touchstart', (e) => {
-                    state.longPressTimer = setTimeout(() => { enterMoveMode(data); }, 600);
+                    state.longPressTimer = setTimeout(() => { longPressed = true; enterMoveMode(data); }, 600);
                 }, {passive: true});
                 const cancelLongPress = () => {
                     if (state.longPressTimer) {
@@ -600,8 +610,12 @@ function createDayCell(grid, year, month, day, isOtherMonth) {
                 };
                 // 스크롤(터치 이동) 중에는 길게누름 이동 모드가 발동하지 않도록 취소
                 eventBadge.addEventListener('touchmove', cancelLongPress, {passive: true});
-                eventBadge.addEventListener('touchend', cancelLongPress, {passive: true});
-                eventBadge.addEventListener('touchcancel', cancelLongPress, {passive: true});
+                const endPress = () => {
+                    cancelLongPress();
+                    if (longPressed) { longPressed = false; state.longPressReleasedAt = Date.now(); }
+                };
+                eventBadge.addEventListener('touchend', endPress, {passive: true});
+                eventBadge.addEventListener('touchcancel', endPress, {passive: true});
             }
 
             eventBadge.onclick = (e) => {
@@ -877,7 +891,7 @@ function fallbackCopy(text) {
     document.body.appendChild(ta);
     ta.select();
     try {
-        document.execCommand('copy');
+        if (!document.execCommand('copy')) throw new Error('copy failed');
         alert("일정이 클립보드에 복사되었습니다.");
     } catch {
         alert("복사에 실패했습니다.");
