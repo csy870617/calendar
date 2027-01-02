@@ -281,7 +281,7 @@ export function toggleMode() {
         btn.innerText = "그룹 생성하고 입장";
         toggleBtn.innerText = "이미 그룹이 있으신가요? 입장하기";
     } else {
-        title.innerText = "⛪ 쳐치 캘린더";
+        title.innerText = "쳐치 캘린더";
         subtitle.innerText = "교회력 확인 및 우리교회 일정 함께 만들기";
         btn.innerText = "입장하기";
         toggleBtn.innerText = "새 그룹 만들기";
