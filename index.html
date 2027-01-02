@@ -5,14 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>쳐치 캘린더</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" crossorigin media="print" onload="this.media='all'" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+    <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 
     <div class="container">
         <div id="auth-view">
-            <h2 id="form-title">⛪ 쳐치 캘린더</h2>
-            <p class="subtitle" id="form-subtitle">교회력 확인 및 우리교회 일정 함께 만들기</p>
+            <div class="f-banner">
+                <h2 id="form-title">쳐치 캘린더</h2>
+                <p class="subtitle" id="form-subtitle">교회력 확인 및 우리교회 일정 함께 만들기</p>
+            </div>
             
             <div class="input-group">
                 <input type="text" id="church-name" placeholder="교회 이름">
